@@ -12,6 +12,7 @@ import (
 	"github.com/cmyksoda/femtoshare/femtoshare"
 	"github.com/cmyksoda/femtoshare/garbagecollect"
 	"github.com/cmyksoda/femtoshare/store/test_sqlite"
+	"github.com/cmyksoda/femtoshare/testutil"
 )
 
 func TestCollectDoesNothingWhenStoreIsEmpty(t *testing.T) {
@@ -36,12 +37,12 @@ func TestCollectDoesNothingWhenStoreIsEmpty(t *testing.T) {
 func TestCollectExpiredFile(t *testing.T) {
 	dataStore := test_sqlite.New(t)
 	d := "dummy data"
-	expireInFiveMins := mustParseExpirationTime("2025-01-01T00:05:00Z")
+	expireInFiveMins := testutil.MustParseExpirationTime(t, "2025-01-01T00:05:00Z")
 	dataStore.InsertEntry(strings.NewReader(d),
 		femtoshare.UploadMetadata{
 			ID:       femtoshare.MustCreateEntryID("AAAAAAAAAA"),
 			Uploaded: mustParseTime("2023-01-01T00:00:00Z"),
-			Expires:  mustParseExpirationTime("2024-01-01T00:00:00Z"),
+			Expires:  testutil.MustParseExpirationTime(t, "2024-01-01T00:00:00Z"),
 			Size:     mustParseFileSize(len(d)),
 		})
 	dataStore.InsertEntryDownload(
@@ -55,7 +56,7 @@ func TestCollectExpiredFile(t *testing.T) {
 		femtoshare.UploadMetadata{
 			ID:       femtoshare.MustCreateEntryID("BBBBBBBBBB"),
 			Uploaded: mustParseTime("2023-01-01T00:00:00Z"),
-			Expires:  mustParseExpirationTime("3000-01-01T00:00:00Z"),
+			Expires:  testutil.MustParseExpirationTime(t, "3000-01-01T00:00:00Z"),
 			Size:     mustParseFileSize(len(d)),
 		})
 	dataStore.InsertEntry(strings.NewReader(d),
@@ -69,7 +70,7 @@ func TestCollectExpiredFile(t *testing.T) {
 		femtoshare.UploadMetadata{
 			ID:       femtoshare.MustCreateEntryID("DDDDDDDDDD"),
 			Uploaded: mustParseTime("2023-01-01T00:00:00Z"),
-			Expires:  mustParseExpirationTime("2024-12-31T23:59:59Z"),
+			Expires:  testutil.MustParseExpirationTime(t, "2024-12-31T23:59:59Z"),
 			Size:     mustParseFileSize(len(d)),
 		})
 	dataStore.InsertEntry(strings.NewReader(d),
@@ -95,7 +96,7 @@ func TestCollectExpiredFile(t *testing.T) {
 		{
 			ID:       femtoshare.MustCreateEntryID("BBBBBBBBBB"),
 			Uploaded: mustParseTime("2023-01-01T00:00:00Z"),
-			Expires:  mustParseExpirationTime("3000-01-01T00:00:00Z"),
+			Expires:  testutil.MustParseExpirationTime(t, "3000-01-01T00:00:00Z"),
 			Size:     mustParseFileSize(len(d)),
 		},
 		{
@@ -127,14 +128,14 @@ func TestCollectDoesNothingWhenNoFilesAreExpired(t *testing.T) {
 		femtoshare.UploadMetadata{
 			ID:       femtoshare.MustCreateEntryID("AAAAAAAAAA"),
 			Uploaded: mustParseTime("2023-01-01T00:00:00Z"),
-			Expires:  mustParseExpirationTime("4000-01-01T00:00:00Z"),
+			Expires:  testutil.MustParseExpirationTime(t, "4000-01-01T00:00:00Z"),
 			Size:     mustParseFileSize(len(d)),
 		})
 	dataStore.InsertEntry(strings.NewReader(d),
 		femtoshare.UploadMetadata{
 			ID:       femtoshare.MustCreateEntryID("BBBBBBBBBB"),
 			Uploaded: mustParseTime("2023-01-01T00:00:00Z"),
-			Expires:  mustParseExpirationTime("3000-01-01T00:00:00Z"),
+			Expires:  testutil.MustParseExpirationTime(t, "3000-01-01T00:00:00Z"),
 			Size:     mustParseFileSize(len(d)),
 		})
 	dataStore.InsertEntry(strings.NewReader(d),
@@ -158,20 +159,20 @@ func TestCollectDoesNothingWhenNoFilesAreExpired(t *testing.T) {
 
 	// Sort the elements so they have a consistent ordering.
 	sort.Slice(remaining, func(i, j int) bool {
-		return (time.Time(remaining[i].Expires)).After(time.Time(remaining[j].Expires))
+		return remaining[i].Expires.After(remaining[j].Expires)
 	})
 
 	expected := []femtoshare.UploadMetadata{
 		{
 			ID:       femtoshare.MustCreateEntryID("AAAAAAAAAA"),
 			Uploaded: mustParseTime("2023-01-01T00:00:00Z"),
-			Expires:  mustParseExpirationTime("4000-01-01T00:00:00Z"),
+			Expires:  testutil.MustParseExpirationTime(t, "4000-01-01T00:00:00Z"),
 			Size:     mustParseFileSize(len(d)),
 		},
 		{
 			ID:       femtoshare.MustCreateEntryID("BBBBBBBBBB"),
 			Uploaded: mustParseTime("2023-01-01T00:00:00Z"),
-			Expires:  mustParseExpirationTime("3000-01-01T00:00:00Z"),
+			Expires:  testutil.MustParseExpirationTime(t, "3000-01-01T00:00:00Z"),
 			Size:     mustParseFileSize(len(d)),
 		},
 		{
@@ -197,14 +198,6 @@ func mustParseTime(s string) time.Time {
 		panic(err)
 	}
 	return t
-}
-
-func mustParseExpirationTime(s string) femtoshare.ExpirationTime {
-	et, err := time.Parse(time.RFC3339, s)
-	if err != nil {
-		panic(err)
-	}
-	return femtoshare.ExpirationTime(et)
 }
 
 func mustParseFileSize(val int) femtoshare.FileSize {

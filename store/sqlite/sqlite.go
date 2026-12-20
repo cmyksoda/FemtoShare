@@ -5,7 +5,7 @@ import (
 	"log"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3"
+	_ "github.com/ncruces/go-sqlite3/driver"
 
 	"github.com/cmyksoda/femtoshare/femtoshare"
 )
@@ -80,7 +80,7 @@ func New(params Params) Store {
 }
 
 func formatExpirationTime(et femtoshare.ExpirationTime) string {
-	return formatTime(time.Time(et))
+	return formatTime(et.Time())
 }
 
 func formatTime(t time.Time) string {

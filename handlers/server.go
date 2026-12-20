@@ -16,13 +16,14 @@ type (
 	}
 
 	Server struct {
-		router          *mux.Router
-		authenticator   Authenticator
-		store           Store
-		checkSpace      SpaceCheckFunc
-		collector       *garbagecollect.Collector
-		conversionState ConversionStateFunc
-		now             NowFunc
+		router                  *mux.Router
+		authenticator           Authenticator
+		store                   Store
+		checkSpace              SpaceCheckFunc
+		collector               *garbagecollect.Collector
+		conversionState         ConversionStateFunc
+		now                     NowFunc
+		guestUploadOrchestrator *guestUploadOrchestrator
 	}
 )
 
@@ -35,13 +36,14 @@ func (s Server) Router() *mux.Router {
 // requests.
 func New(authenticator Authenticator, store Store, checkSpace SpaceCheckFunc, collector *garbagecollect.Collector, conversionState ConversionStateFunc, now NowFunc) Server {
 	s := Server{
-		router:          mux.NewRouter(),
-		authenticator:   authenticator,
-		store:           store,
-		checkSpace:      checkSpace,
-		collector:       collector,
-		conversionState: conversionState,
-		now:             now,
+		router:                  mux.NewRouter(),
+		authenticator:           authenticator,
+		store:                   store,
+		checkSpace:              checkSpace,
+		collector:               collector,
+		conversionState:         conversionState,
+		now:                     now,
+		guestUploadOrchestrator: newGuestUploadOrchestrator(store),
 	}
 
 	s.routes()

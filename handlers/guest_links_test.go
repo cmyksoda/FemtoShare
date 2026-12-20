@@ -2,6 +2,7 @@ package handlers_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/cmyksoda/femtoshare/handlers"
 	"github.com/cmyksoda/femtoshare/store"
 	"github.com/cmyksoda/femtoshare/store/test_sqlite"
+	"github.com/cmyksoda/femtoshare/testutil"
 )
 
 func TestGuestLinksPost(t *testing.T) {
@@ -38,7 +40,7 @@ func TestGuestLinksPost(t *testing.T) {
 			expected: femtoshare.GuestLink{
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
 				Label:           femtoshare.GuestLinkLabel(""),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 				MaxFileBytes:    femtoshare.GuestUploadUnlimitedFileSize,
 				MaxFileUploads:  femtoshare.GuestUploadUnlimitedFileUploads,
@@ -58,10 +60,10 @@ func TestGuestLinksPost(t *testing.T) {
 			expected: femtoshare.GuestLink{
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
 				Label:           femtoshare.GuestLinkLabel("For my good pal, Maurice"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
-				MaxFileBytes:    makeGuestUploadMaxFileBytes(1048576),
-				MaxFileUploads:  makeGuestUploadCountLimit(1),
+				MaxFileBytes:    new(uint64(1048576)),
+				MaxFileUploads:  new(1),
 			},
 			status: http.StatusOK,
 		},
@@ -78,10 +80,10 @@ func TestGuestLinksPost(t *testing.T) {
 			expected: femtoshare.GuestLink{
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
 				Label:           femtoshare.GuestLinkLabel("For my good pal, Maurice"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.NewFileLifetimeInDays(1),
-				MaxFileBytes:    makeGuestUploadMaxFileBytes(1048576),
-				MaxFileUploads:  makeGuestUploadCountLimit(1),
+				MaxFileBytes:    new(uint64(1048576)),
+				MaxFileUploads:  new(1),
 			},
 			status: http.StatusOK,
 		},
@@ -98,10 +100,10 @@ func TestGuestLinksPost(t *testing.T) {
 			expected: femtoshare.GuestLink{
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
 				Label:           femtoshare.GuestLinkLabel("For my good pal, Maurice"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.NewFileLifetimeInDays(30),
-				MaxFileBytes:    makeGuestUploadMaxFileBytes(1048576),
-				MaxFileUploads:  makeGuestUploadCountLimit(1),
+				MaxFileBytes:    new(uint64(1048576)),
+				MaxFileUploads:  new(1),
 			},
 			status: http.StatusOK,
 		},
@@ -275,12 +277,68 @@ func TestGuestLinksPost(t *testing.T) {
 	}
 }
 
-func makeGuestUploadMaxFileBytes(i uint64) femtoshare.GuestUploadMaxFileBytes {
-	return femtoshare.GuestUploadMaxFileBytes(&i)
+type failingUploadStore struct {
+	handlers.Store
+	insertEntryError error
 }
 
-func makeGuestUploadCountLimit(i int) femtoshare.GuestUploadCountLimit {
-	return femtoshare.GuestUploadCountLimit(&i)
+func (s failingUploadStore) InsertEntry(io.Reader, femtoshare.UploadMetadata) error {
+	return s.insertEntryError
+}
+
+func TestGuestUploadPostPersistenceError(t *testing.T) {
+	now := mustParseTime("2025-01-01T00:00:00Z")
+	dataStore := test_sqlite.New(t)
+	guestLinkID := femtoshare.GuestLinkID("abcdefgh23456789")
+	if err := dataStore.InsertGuestLink(femtoshare.GuestLink{
+		ID:              guestLinkID,
+		Created:         now,
+		UrlExpires:      femtoshare.NeverExpire,
+		MaxFileLifetime: femtoshare.FileLifetimeInfinite,
+	}); err != nil {
+		t.Fatalf("failed to insert guest link: %v", err)
+	}
+	failingStore := failingUploadStore{
+		Store:            &dataStore,
+		insertEntryError: errors.New("dummy database failure"),
+	}
+	s := handlers.New(mockAuthenticator{}, failingStore, nilSpaceCheckFunc, nilGarbageCollector, nilConversionStateFunc, func() time.Time { return now })
+	body, contentType := createMultipartFormBody("upload.txt", "", "", strings.NewReader("payload"))
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/guest/%s", guestLinkID), body)
+	req.Header.Set("Content-Type", contentType)
+	rec := httptest.NewRecorder()
+
+	s.Router().ServeHTTP(rec, req)
+
+	if got, want := rec.Code, http.StatusInternalServerError; got != want {
+		t.Fatalf("upload status=%d, want=%d: %s", got, want, rec.Body.String())
+	}
+	if got, want := strings.TrimSpace(rec.Body.String()), "failed to insert file into database"; got != want {
+		t.Errorf("response=%q, want=%q", got, want)
+	}
+}
+
+func TestOwnerUploadPostPersistenceError(t *testing.T) {
+	now := mustParseTime("2025-01-01T00:00:00Z")
+	dataStore := test_sqlite.New(t)
+	failingStore := failingUploadStore{
+		Store:            &dataStore,
+		insertEntryError: errors.New("dummy database failure"),
+	}
+	s := handlers.New(mockAuthenticator{}, failingStore, nilSpaceCheckFunc, nilGarbageCollector, nilConversionStateFunc, func() time.Time { return now })
+	body, contentType := createMultipartFormBody("upload.txt", "", "", strings.NewReader("payload"))
+	req := httptest.NewRequest(http.MethodPost, "/api/entry?expiration=2030-01-01T00:00:00Z", body)
+	req.Header.Set("Content-Type", contentType)
+	rec := httptest.NewRecorder()
+
+	s.Router().ServeHTTP(rec, req)
+
+	if got, want := rec.Code, http.StatusInternalServerError; got != want {
+		t.Fatalf("upload status=%d, want=%d: %s", got, want, rec.Body.String())
+	}
+	if got, want := strings.TrimSpace(rec.Body.String()), "failed to insert file into database"; got != want {
+		t.Errorf("response=%q, want=%q", got, want)
+	}
 }
 
 func TestDeleteExistingGuestLink(t *testing.T) {
@@ -288,7 +346,7 @@ func TestDeleteExistingGuestLink(t *testing.T) {
 	dataStore.InsertGuestLink(femtoshare.GuestLink{
 		ID:         femtoshare.GuestLinkID("abcdefgh23456789"),
 		Created:    mustParseTime("2025-05-25T00:00:00Z"),
-		UrlExpires: mustParseExpirationTime("2030-01-02T03:04:25Z"),
+		UrlExpires: testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 	})
 	s := handlers.New(mockAuthenticator{}, &dataStore, nilSpaceCheckFunc, nilGarbageCollector, nilConversionStateFunc, time.Now)
 
@@ -365,7 +423,7 @@ func TestEnableDisableGuestLink(t *testing.T) {
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 				MaxFileBytes:    femtoshare.GuestUploadUnlimitedFileSize,
 				MaxFileUploads:  femtoshare.GuestUploadUnlimitedFileUploads,
@@ -374,7 +432,7 @@ func TestEnableDisableGuestLink(t *testing.T) {
 			expected: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 				MaxFileBytes:    femtoshare.GuestUploadUnlimitedFileSize,
 				MaxFileUploads:  femtoshare.GuestUploadUnlimitedFileUploads,
@@ -388,7 +446,7 @@ func TestEnableDisableGuestLink(t *testing.T) {
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 				MaxFileBytes:    femtoshare.GuestUploadUnlimitedFileSize,
 				MaxFileUploads:  femtoshare.GuestUploadUnlimitedFileUploads,
@@ -397,7 +455,7 @@ func TestEnableDisableGuestLink(t *testing.T) {
 			expected: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 				MaxFileBytes:    femtoshare.GuestUploadUnlimitedFileSize,
 				MaxFileUploads:  femtoshare.GuestUploadUnlimitedFileUploads,
@@ -411,7 +469,7 @@ func TestEnableDisableGuestLink(t *testing.T) {
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 				MaxFileBytes:    femtoshare.GuestUploadUnlimitedFileSize,
 				MaxFileUploads:  femtoshare.GuestUploadUnlimitedFileUploads,
@@ -420,7 +478,7 @@ func TestEnableDisableGuestLink(t *testing.T) {
 			expected: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 				MaxFileBytes:    femtoshare.GuestUploadUnlimitedFileSize,
 				MaxFileUploads:  femtoshare.GuestUploadUnlimitedFileUploads,
@@ -434,7 +492,7 @@ func TestEnableDisableGuestLink(t *testing.T) {
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 				MaxFileBytes:    femtoshare.GuestUploadUnlimitedFileSize,
 				MaxFileUploads:  femtoshare.GuestUploadUnlimitedFileUploads,
@@ -443,7 +501,7 @@ func TestEnableDisableGuestLink(t *testing.T) {
 			expected: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 				MaxFileBytes:    femtoshare.GuestUploadUnlimitedFileSize,
 				MaxFileUploads:  femtoshare.GuestUploadUnlimitedFileUploads,

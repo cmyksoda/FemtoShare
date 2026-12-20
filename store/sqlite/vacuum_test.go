@@ -11,6 +11,7 @@ import (
 
 	"github.com/cmyksoda/femtoshare/femtoshare"
 	"github.com/cmyksoda/femtoshare/store/sqlite"
+	"github.com/cmyksoda/femtoshare/testutil"
 )
 
 const largeFileBytes = 8 << 20
@@ -85,7 +86,7 @@ func mustInsertLargeEntry(t *testing.T, dataStore sqlite.Store, path string) {
 		Filename:    "clip.mov",
 		ContentType: "video/quicktime",
 		Uploaded:    mustParseTime("2025-05-25T00:00:00Z"),
-		Expires:     mustParseExpirationTime("2040-01-01T00:00:00Z"),
+		Expires:     testutil.MustParseExpirationTime(t, "2040-01-01T00:00:00Z"),
 		Size:        mustParseFileSize(len(data)),
 	}); err != nil {
 		t.Fatalf("failed to insert file into sqlite: %v", err)

@@ -23,5 +23,5 @@ func Expiration(expirationRaw string, now time.Time) (femtoshare.ExpirationTime,
 		return femtoshare.ExpirationTime{}, ErrExpirationTooSoon
 	}
 
-	return femtoshare.ExpirationTime(expiration), nil
+	return femtoshare.NewExpirationTime(expiration)
 }

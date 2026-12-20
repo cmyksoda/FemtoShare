@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"log"
 
 	"github.com/cmyksoda/femtoshare/femtoshare"
@@ -201,6 +202,10 @@ func guestLinkFromRow(row rowScanner) (femtoshare.GuestLink, error) {
 	if err != nil {
 		return femtoshare.GuestLink{}, err
 	}
+	urlExpiration, err := femtoshare.NewExpirationTime(uet)
+	if err != nil {
+		return femtoshare.GuestLink{}, fmt.Errorf("failed to parse guest link expiration time from database: %w", err)
+	}
 
 	var fileLifetime femtoshare.FileLifetime
 	if fileLifetimeRaw == nil {
@@ -220,7 +225,7 @@ func guestLinkFromRow(row rowScanner) (femtoshare.GuestLink, error) {
 		MaxFileUploads:  maxFileUploads,
 		FilesUploaded:   filesUploaded,
 		Created:         ct,
-		UrlExpires:      femtoshare.ExpirationTime(uet),
+		UrlExpires:      urlExpiration,
 		MaxFileLifetime: fileLifetime,
 	}, nil
 }

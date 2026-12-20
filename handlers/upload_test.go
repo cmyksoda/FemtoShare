@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -19,9 +20,20 @@ import (
 	"github.com/cmyksoda/femtoshare/handlers/auth/shared_secret"
 	"github.com/cmyksoda/femtoshare/handlers/parse"
 	"github.com/cmyksoda/femtoshare/store/test_sqlite"
+	"github.com/cmyksoda/femtoshare/testutil"
 )
 
 type mockAuthenticator struct{}
+
+type brokenPipeResponseWriter struct {
+	*httptest.ResponseRecorder
+}
+
+func (w brokenPipeResponseWriter) Write([]byte) (int, error) {
+	// Match net/http by committing the status before the connection write fails.
+	w.WriteHeader(http.StatusOK)
+	return 0, syscall.EPIPE
+}
 
 func (ma mockAuthenticator) StartSession(w http.ResponseWriter, r *http.Request) {}
 
@@ -155,7 +167,7 @@ func TestEntryPost(t *testing.T) {
 				t.Errorf("filename=%v, want=%v", got, want)
 			}
 
-			if got, want := entry.Expires, mustParseExpirationTime(tt.expiration); got != want {
+			if got, want := entry.Expires, testutil.MustParseExpirationTime(t, tt.expiration); got != want {
 				t.Errorf("expiration=%v, want=%v", got, want)
 			}
 
@@ -198,7 +210,7 @@ func TestEntryPut(t *testing.T) {
 			entryInStore: fakeEntry{
 				ID:       "AAAAAAAAAA",
 				Filename: "original-filename.mp3",
-				Expires:  mustParseExpirationTime("2024-12-15T21:52:33Z"),
+				Expires:  testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 			},
 			path: "/api/entry/AAAAAAAAAA",
 			payload: `{
@@ -207,8 +219,8 @@ func TestEntryPut(t *testing.T) {
 				"note":"My latest track"
 			}`,
 			filenameExpected: "cool-song.mp3",
-			noteExpected:     makeNote("My latest track"),
-			expiresExpected:  mustParseExpirationTime("2029-01-02T01:02:03Z"),
+			noteExpected:     femtoshare.FileNote{Value: new("My latest track")},
+			expiresExpected:  testutil.MustParseExpirationTime(t, "2029-01-02T01:02:03Z"),
 			status:           http.StatusOK,
 		},
 		{
@@ -216,7 +228,7 @@ func TestEntryPut(t *testing.T) {
 			entryInStore: fakeEntry{
 				ID:       "AAAAAAAAAA",
 				Filename: "original-filename.mp3",
-				Expires:  mustParseExpirationTime("2024-12-15T21:52:33Z"),
+				Expires:  testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 			},
 			path: "/api/entry/AAAAAAAAAA",
 			payload: `{
@@ -224,7 +236,7 @@ func TestEntryPut(t *testing.T) {
 				"note":"My latest track"
 			}`,
 			filenameExpected: "cool-song.mp3",
-			noteExpected:     makeNote("My latest track"),
+			noteExpected:     femtoshare.FileNote{Value: new("My latest track")},
 			expiresExpected:  femtoshare.NeverExpire,
 			status:           http.StatusOK,
 		},
@@ -233,7 +245,7 @@ func TestEntryPut(t *testing.T) {
 			entryInStore: fakeEntry{
 				ID:       "AAAAAAAAAA",
 				Filename: "original-filename.mp3",
-				Expires:  mustParseExpirationTime("2024-12-15T21:52:33Z"),
+				Expires:  testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 			},
 			path: "/api/entry/AAAAAAAAAA",
 			payload: `{
@@ -243,7 +255,7 @@ func TestEntryPut(t *testing.T) {
 			}`,
 			filenameExpected: "original-filename.mp3",
 			noteExpected:     femtoshare.FileNote{},
-			expiresExpected:  mustParseExpirationTime("2024-12-15T21:52:33Z"),
+			expiresExpected:  testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 			status:           http.StatusBadRequest,
 		},
 		{
@@ -251,7 +263,7 @@ func TestEntryPut(t *testing.T) {
 			entryInStore: fakeEntry{
 				ID:       "AAAAAAAAAA",
 				Filename: "original-filename.mp3",
-				Expires:  mustParseExpirationTime("2024-12-15T21:52:33Z"),
+				Expires:  testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 			},
 			path: "/api/entry/AAAAAAAAAA",
 			payload: `{
@@ -260,7 +272,7 @@ func TestEntryPut(t *testing.T) {
 				"note":"<script>alert(1)</script>"
 			}`,
 			filenameExpected: "original-filename.mp3",
-			expiresExpected:  mustParseExpirationTime("2024-12-15T21:52:33Z"),
+			expiresExpected:  testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 			noteExpected:     femtoshare.FileNote{},
 			status:           http.StatusBadRequest,
 		},
@@ -269,7 +281,7 @@ func TestEntryPut(t *testing.T) {
 			entryInStore: fakeEntry{
 				ID:       "AAAAAAAAAA",
 				Filename: "original-filename.mp3",
-				Expires:  mustParseExpirationTime("2024-12-15T21:52:33Z"),
+				Expires:  testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 			},
 			path: "/api/entry/BBBBBBBBBB",
 			payload: `{
@@ -278,7 +290,7 @@ func TestEntryPut(t *testing.T) {
 				"note":"My latest track"
 			}`,
 			filenameExpected: "original-filename.mp3",
-			expiresExpected:  mustParseExpirationTime("2024-12-15T21:52:33Z"),
+			expiresExpected:  testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 			noteExpected:     femtoshare.FileNote{},
 			status:           http.StatusNotFound,
 		},
@@ -287,7 +299,7 @@ func TestEntryPut(t *testing.T) {
 			entryInStore: fakeEntry{
 				ID:       "AAAAAAAAAA",
 				Filename: "original-filename.mp3",
-				Expires:  mustParseExpirationTime("2024-12-15T21:52:33Z"),
+				Expires:  testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 			},
 			path: "/api/entry/AAAAAAAAAA",
 			payload: `{
@@ -297,8 +309,8 @@ func TestEntryPut(t *testing.T) {
 				"downloadPassphrase": "correct horse battery staple"
 			}`,
 			filenameExpected:           "cool-song.mp3",
-			noteExpected:               makeNote("My latest track"),
-			expiresExpected:            mustParseExpirationTime("2029-01-02T01:02:03Z"),
+			noteExpected:               femtoshare.FileNote{Value: new("My latest track")},
+			expiresExpected:            testutil.MustParseExpirationTime(t, "2029-01-02T01:02:03Z"),
 			downloadPassphraseExpected: "correct horse battery staple",
 			status:                     http.StatusOK,
 		},
@@ -307,7 +319,7 @@ func TestEntryPut(t *testing.T) {
 			entryInStore: fakeEntry{
 				ID:                 "AAAAAAAAAA",
 				Filename:           "original-filename.mp3",
-				Expires:            mustParseExpirationTime("2024-12-15T21:52:33Z"),
+				Expires:            testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 				DownloadPassphrase: "correct horse battery staple",
 			},
 			path: "/api/entry/AAAAAAAAAA",
@@ -318,8 +330,8 @@ func TestEntryPut(t *testing.T) {
 				"downloadPassphrase": "new passphrase"
 			}`,
 			filenameExpected:           "cool-song.mp3",
-			noteExpected:               makeNote("My latest track"),
-			expiresExpected:            mustParseExpirationTime("2029-01-02T01:02:03Z"),
+			noteExpected:               femtoshare.FileNote{Value: new("My latest track")},
+			expiresExpected:            testutil.MustParseExpirationTime(t, "2029-01-02T01:02:03Z"),
 			downloadPassphraseExpected: "new passphrase",
 			status:                     http.StatusOK,
 		},
@@ -328,7 +340,7 @@ func TestEntryPut(t *testing.T) {
 			entryInStore: fakeEntry{
 				ID:                 "AAAAAAAAAA",
 				Filename:           "original-filename.mp3",
-				Expires:            mustParseExpirationTime("2024-12-15T21:52:33Z"),
+				Expires:            testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 				DownloadPassphrase: "correct horse battery staple",
 			},
 			path: "/api/entry/AAAAAAAAAA",
@@ -339,8 +351,8 @@ func TestEntryPut(t *testing.T) {
 				"downloadPassphrase": ""
 			}`,
 			filenameExpected:           "cool-song.mp3",
-			noteExpected:               makeNote("My latest track"),
-			expiresExpected:            mustParseExpirationTime("2029-01-02T01:02:03Z"),
+			noteExpected:               femtoshare.FileNote{Value: new("My latest track")},
+			expiresExpected:            testutil.MustParseExpirationTime(t, "2029-01-02T01:02:03Z"),
 			downloadPassphraseExpected: "",
 			status:                     http.StatusOK,
 		},
@@ -349,7 +361,7 @@ func TestEntryPut(t *testing.T) {
 			entryInStore: fakeEntry{
 				ID:       "AAAAAAAAAA",
 				Filename: "original-filename.mp3",
-				Expires:  mustParseExpirationTime("2024-12-15T21:52:33Z"),
+				Expires:  testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 			},
 			path: "/api/entry/AAAAAAAAAA",
 			payload: `{
@@ -359,8 +371,8 @@ func TestEntryPut(t *testing.T) {
 				"downloadPassphrase": ""
 			}`,
 			filenameExpected:           "cool-song.mp3",
-			noteExpected:               makeNote("My latest track"),
-			expiresExpected:            mustParseExpirationTime("2029-01-02T01:02:03Z"),
+			noteExpected:               femtoshare.FileNote{Value: new("My latest track")},
+			expiresExpected:            testutil.MustParseExpirationTime(t, "2029-01-02T01:02:03Z"),
 			downloadPassphraseExpected: "",
 			status:                     http.StatusOK,
 		},
@@ -369,7 +381,7 @@ func TestEntryPut(t *testing.T) {
 			entryInStore: fakeEntry{
 				ID:                 "AAAAAAAAAA",
 				Filename:           "original-filename.mp3",
-				Expires:            mustParseExpirationTime("2024-12-15T21:52:33Z"),
+				Expires:            testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 				DownloadPassphrase: "correct horse battery staple",
 			},
 			path: "/api/entry/AAAAAAAAAA",
@@ -379,8 +391,8 @@ func TestEntryPut(t *testing.T) {
 				"note":"My latest track"
 			}`,
 			filenameExpected:           "cool-song.mp3",
-			noteExpected:               makeNote("My latest track"),
-			expiresExpected:            mustParseExpirationTime("2029-01-02T01:02:03Z"),
+			noteExpected:               femtoshare.FileNote{Value: new("My latest track")},
+			expiresExpected:            testutil.MustParseExpirationTime(t, "2029-01-02T01:02:03Z"),
 			downloadPassphraseExpected: "",
 			status:                     http.StatusOK,
 		},
@@ -389,7 +401,7 @@ func TestEntryPut(t *testing.T) {
 			entryInStore: fakeEntry{
 				ID:                 "AAAAAAAAAA",
 				Filename:           "original-filename.mp3",
-				Expires:            mustParseExpirationTime("2024-12-15T21:52:33Z"),
+				Expires:            testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 				DownloadPassphrase: "correct horse battery staple",
 			},
 			path: "/api/entry/AAAAAAAAAA",
@@ -401,7 +413,7 @@ func TestEntryPut(t *testing.T) {
 			}`,
 			filenameExpected:           "original-filename.mp3",
 			noteExpected:               femtoshare.FileNote{},
-			expiresExpected:            mustParseExpirationTime("2024-12-15T21:52:33Z"),
+			expiresExpected:            testutil.MustParseExpirationTime(t, "2024-12-15T21:52:33Z"),
 			downloadPassphraseExpected: "correct horse battery staple",
 			status:                     http.StatusBadRequest,
 		},
@@ -482,23 +494,23 @@ func TestGuestUpload(t *testing.T) {
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2022-05-26T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
 			url:                        "/api/guest/abcdefgh23456789?expiration=2030-01-01T00:00:00Z",
 			status:                     http.StatusOK,
-			fileExpirationTimeExpected: mustParseExpirationTime("2030-01-01T00:00:00Z"),
+			fileExpirationTimeExpected: testutil.MustParseExpirationTime(t, "2030-01-01T00:00:00Z"),
 		},
 		{
 			description: "expired guest link",
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2024-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2024-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 			},
-			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
+			currentTime:                mustParseTime("2024-01-03T00:00:00Z"),
 			url:                        "/api/guest/abcdefgh23456789?expiration=2030-01-01T00:00:00Z",
 			status:                     http.StatusUnauthorized,
 			fileExpirationTimeExpected: femtoshare.NeverExpire,
@@ -522,7 +534,7 @@ func TestGuestUpload(t *testing.T) {
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
@@ -535,7 +547,7 @@ func TestGuestUpload(t *testing.T) {
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
@@ -548,7 +560,7 @@ func TestGuestUpload(t *testing.T) {
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2024-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2024-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
@@ -561,7 +573,7 @@ func TestGuestUpload(t *testing.T) {
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2022-05-26T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
@@ -575,7 +587,7 @@ func TestGuestUpload(t *testing.T) {
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2022-05-26T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
@@ -589,8 +601,8 @@ func TestGuestUpload(t *testing.T) {
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
-				MaxFileUploads:  makeGuestUploadCountLimit(2),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
+				MaxFileUploads:  new(2),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 			},
 			entriesInStore: []femtoshare.UploadEntry{
@@ -625,8 +637,8 @@ func TestGuestUpload(t *testing.T) {
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2024-01-01T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
-				MaxFileBytes:    makeGuestUploadMaxFileBytes(1),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
+				MaxFileBytes:    new(uint64(1)),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
@@ -639,98 +651,98 @@ func TestGuestUpload(t *testing.T) {
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2022-05-26T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.NewFileLifetimeInDays(1),
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
 			url:                        "/api/guest/abcdefgh23456789?expiration=2024-01-02T00:00:00Z",
 			status:                     http.StatusOK,
-			fileExpirationTimeExpected: mustParseExpirationTime("2024-01-02T00:00:00Z"),
+			fileExpirationTimeExpected: testutil.MustParseExpirationTime(t, "2024-01-02T00:00:00Z"),
 		},
 		{
 			description: "guest file expires in 365 days",
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2022-05-26T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.NewFileLifetimeInDays(365),
 			},
 			currentTime:                mustParseTime("2023-01-01T00:00:00Z"),
 			url:                        "/api/guest/abcdefgh23456789?expiration=2024-01-01T00:00:00Z",
 			status:                     http.StatusOK,
-			fileExpirationTimeExpected: mustParseExpirationTime("2024-01-01T00:00:00Z"),
+			fileExpirationTimeExpected: testutil.MustParseExpirationTime(t, "2024-01-01T00:00:00Z"),
 		},
 		{
 			description: "guest upload with valid expiration within guest link limits",
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2022-05-26T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.NewFileLifetimeInDays(30),
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
 			url:                        "/api/guest/abcdefgh23456789?expiration=2024-01-15T00:00:00Z",
 			status:                     http.StatusOK,
-			fileExpirationTimeExpected: mustParseExpirationTime("2024-01-15T00:00:00Z"),
+			fileExpirationTimeExpected: testutil.MustParseExpirationTime(t, "2024-01-15T00:00:00Z"),
 		},
 		{
 			description: "guest upload with infinite guest link accepts any expiration",
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2022-05-26T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
 			url:                        "/api/guest/abcdefgh23456789?expiration=2025-01-01T00:00:00Z",
 			status:                     http.StatusOK,
-			fileExpirationTimeExpected: mustParseExpirationTime("2025-01-01T00:00:00Z"),
+			fileExpirationTimeExpected: testutil.MustParseExpirationTime(t, "2025-01-01T00:00:00Z"),
 		},
 		{
 			description: "reject guest upload with expiration that exceeds guest link limit",
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2022-05-26T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.NewFileLifetimeInDays(7),
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
 			url:                        "/api/guest/abcdefgh23456789?expiration=2024-01-31T00:00:00Z",
 			status:                     http.StatusBadRequest,
-			fileExpirationTimeExpected: mustParseExpirationTime("2024-01-08T00:00:00Z"),
+			fileExpirationTimeExpected: testutil.MustParseExpirationTime(t, "2024-01-08T00:00:00Z"),
 		},
 		{
 			description: "guest upload without expiration defaults to max allowed (30 days)",
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2022-05-26T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.NewFileLifetimeInDays(30),
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
 			url:                        "/api/guest/abcdefgh23456789",
 			status:                     http.StatusOK,
-			fileExpirationTimeExpected: mustParseExpirationTime("2024-01-31T00:00:00Z"),
+			fileExpirationTimeExpected: testutil.MustParseExpirationTime(t, "2024-01-31T00:00:00Z"),
 		},
 		{
 			description: "guest upload with empty expiration defaults to max allowed (30 days)",
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2022-05-26T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.NewFileLifetimeInDays(30),
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
 			url:                        "/api/guest/abcdefgh23456789?expiration=",
 			status:                     http.StatusOK,
-			fileExpirationTimeExpected: mustParseExpirationTime("2024-01-31T00:00:00Z"),
+			fileExpirationTimeExpected: testutil.MustParseExpirationTime(t, "2024-01-31T00:00:00Z"),
 		},
 		{
 			description: "guest upload without expiration defaults to never expire (infinite)",
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2022-05-26T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
@@ -743,7 +755,7 @@ func TestGuestUpload(t *testing.T) {
 			guestLinkInStore: femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2022-05-26T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 			},
 			currentTime:                mustParseTime("2024-01-01T00:00:00Z"),
@@ -884,7 +896,7 @@ func TestGuestUploadAcceptHeader(t *testing.T) {
 			guestLink := femtoshare.GuestLink{
 				ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
 				Created:         mustParseTime("2022-05-26T00:00:00Z"),
-				UrlExpires:      mustParseExpirationTime("2030-01-02T03:04:25Z"),
+				UrlExpires:      testutil.MustParseExpirationTime(t, "2030-01-02T03:04:25Z"),
 				MaxFileLifetime: femtoshare.FileLifetimeInfinite,
 			}
 			if err := dataStore.InsertGuestLink(guestLink); err != nil {
@@ -948,6 +960,90 @@ func TestGuestUploadAcceptHeader(t *testing.T) {
 	}
 }
 
+func TestGuestUploadBrokenPipe(t *testing.T) {
+	dataStore := test_sqlite.New(t)
+	now := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.UTC)
+	guestLink := femtoshare.GuestLink{
+		ID:              femtoshare.GuestLinkID("abcdefgh23456789"),
+		Created:         now,
+		UrlExpires:      femtoshare.NeverExpire,
+		MaxFileLifetime: femtoshare.FileLifetimeInfinite,
+	}
+	if err := dataStore.InsertGuestLink(guestLink); err != nil {
+		t.Fatalf("failed to insert guest link: %v", err)
+	}
+	s := handlers.New(mockAuthenticator{}, &dataStore, nilSpaceCheckFunc, nilGarbageCollector, nilConversionStateFunc, func() time.Time { return now })
+
+	{
+		filename := "disconnected-upload.txt"
+		contents := "persisted despite the disconnected client"
+		formData, contentType := createMultipartFormBody(filename, "", "", strings.NewReader(contents))
+		req := httptest.NewRequest(http.MethodPost, "/api/guest/abcdefgh23456789", formData)
+		req.Header.Set("Content-Type", contentType)
+		// A long Host enlarges the plaintext URL response in the reported failure.
+		req.Host = strings.Repeat("a", 16<<10) + ".example.com"
+		rec := httptest.NewRecorder()
+		w := brokenPipeResponseWriter{ResponseRecorder: rec}
+
+		s.Router().ServeHTTP(w, req)
+
+		// A response write commits HTTP 200 even when the connection write fails.
+		if got, want := rec.Result().StatusCode, http.StatusOK; got != want {
+			t.Fatalf("status=%d, want=%d", got, want)
+		}
+		entries, err := dataStore.GetEntriesMetadata()
+		if err != nil {
+			t.Fatalf("failed to retrieve uploaded entries: %v", err)
+		}
+		if got, want := len(entries), 1; got != want {
+			t.Fatalf("stored entry count=%d, want=%d", got, want)
+		}
+		if got, want := entries[0].Filename, femtoshare.Filename(filename); got != want {
+			t.Errorf("filename=%v, want=%v", got, want)
+		}
+		file, err := dataStore.ReadEntryFile(entries[0].ID)
+		if err != nil {
+			t.Fatalf("failed to read uploaded file: %v", err)
+		}
+		if got, want := string(mustReadAll(file)), contents; got != want {
+			t.Errorf("stored contents=%q, want=%q", got, want)
+		}
+	}
+
+	{
+		filename := "subsequent-upload.txt"
+		contents := "the server still accepts uploads"
+		formData, contentType := createMultipartFormBody(filename, "", "", strings.NewReader(contents))
+		req := httptest.NewRequest(http.MethodPost, "/api/guest/abcdefgh23456789", formData)
+		req.Header.Set("Content-Type", contentType)
+		rec := httptest.NewRecorder()
+
+		s.Router().ServeHTTP(rec, req)
+
+		if got, want := rec.Result().StatusCode, http.StatusOK; got != want {
+			t.Fatalf("status=%d, want=%d", got, want)
+		}
+		id, err := femtoshare.EntryIDFromString(strings.TrimPrefix(strings.TrimSpace(rec.Body.String()), "http://example.com/-"))
+		if err != nil {
+			t.Fatalf("failed to parse entry ID from plaintext response %q: %v", rec.Body.String(), err)
+		}
+		entry, err := dataStore.GetEntryMetadata(id)
+		if err != nil {
+			t.Fatalf("failed to retrieve subsequent upload: %v", err)
+		}
+		if got, want := entry.Filename, femtoshare.Filename(filename); got != want {
+			t.Errorf("filename=%v, want=%v", got, want)
+		}
+		file, err := dataStore.ReadEntryFile(id)
+		if err != nil {
+			t.Fatalf("failed to read subsequent upload: %v", err)
+		}
+		if got, want := string(mustReadAll(file)), contents; got != want {
+			t.Errorf("stored contents=%q, want=%q", got, want)
+		}
+	}
+}
+
 func createMultipartFormBody(filename, note, downloadPassphrase string, r io.Reader) (io.Reader, string) {
 	var b bytes.Buffer
 	bw := bufio.NewWriter(&b)
@@ -985,10 +1081,6 @@ func mustParseTime(s string) time.Time {
 	return t
 }
 
-func mustParseExpirationTime(s string) femtoshare.ExpirationTime {
-	return femtoshare.ExpirationTime(mustParseTime(s))
-}
-
 func downloadPassphraseToString(p femtoshare.DownloadPassphrase) string {
 	if p.Empty() {
 		return ""
@@ -1002,10 +1094,6 @@ func mustReadAll(r io.Reader) []byte {
 		panic(err)
 	}
 	return d
-}
-
-func makeNote(s string) femtoshare.FileNote {
-	return femtoshare.FileNote{Value: &s}
 }
 
 func mustParseFileSize(val int) femtoshare.FileSize {

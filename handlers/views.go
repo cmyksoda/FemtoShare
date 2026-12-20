@@ -31,6 +31,11 @@ type commonProps struct {
 	CspNonce        string
 }
 
+type guestLinkRow struct {
+	femtoshare.GuestLink
+	IsActive bool
+}
+
 func (s Server) indexGet() http.HandlerFunc {
 	t := parseTemplates("templates/pages/index.html")
 
@@ -79,7 +84,7 @@ func (s Server) guestLinkIndexGet() http.HandlerFunc {
 			if et == femtoshare.NeverExpire {
 				return "Never"
 			}
-			t := time.Time(et)
+			t := et.Time()
 			delta := t.Sub(s.now())
 			suffix := ""
 			if delta.Seconds() < 0 {
@@ -102,12 +107,21 @@ func (s Server) guestLinkIndexGet() http.HandlerFunc {
 			return links[i].Created.After(links[j].Created)
 		})
 
+		now := s.now()
+		rows := make([]guestLinkRow, 0, len(links))
+		for _, link := range links {
+			rows = append(rows, guestLinkRow{
+				GuestLink: link,
+				IsActive:  link.IsActive(now),
+			})
+		}
+
 		renderTemplate(w, t, struct {
 			commonProps
-			GuestLinks []femtoshare.GuestLink
+			GuestLinks []guestLinkRow
 		}{
 			commonProps: makeCommonProps("FemtoShare - Guest Links", r.Context()),
-			GuestLinks:  links,
+			GuestLinks:  rows,
 		})
 	}
 }
@@ -145,7 +159,7 @@ func (s Server) guestLinksNewGet() http.HandlerFunc {
 				{"7 days", s.now().AddDate(0, 0, 7), false},
 				{"30 days", s.now().AddDate(0, 0, 30), false},
 				{"1 year", s.now().AddDate(1, 0, 0), false},
-				{"Never", time.Time(femtoshare.NeverExpire), true},
+				{"Never", femtoshare.NeverExpire.Time(), true},
 			},
 			FileLifetimeOptions: []fileLifetimeOption{
 				{femtoshare.NewFileLifetimeInDays(1), false},
@@ -206,7 +220,7 @@ func (s Server) fileEditGet() http.HandlerFunc {
 			if et == femtoshare.NeverExpire {
 				return "Never"
 			}
-			return time.Time(et).Format(time.RFC3339)
+			return et.Time().Format(time.RFC3339)
 		},
 	}
 
@@ -491,9 +505,11 @@ func (s Server) uploadGet() http.HandlerFunc {
 		expirationOptions := []expirationOption{}
 		for _, lto := range lifetimeOptions {
 			friendlyName := lto.Lifetime.FriendlyName()
-			expiration := lto.Lifetime.ExpirationFromTime(s.now())
-			if lto.Lifetime.Equal(femtoshare.FileLifetimeInfinite) {
-				expiration = femtoshare.NeverExpire
+			expiration, err := lto.Lifetime.ExpirationFromTime(s.now())
+			if err != nil {
+				log.Printf("failed to calculate expiration option for lifetime %v: %v", lto.Lifetime, err)
+				http.Error(w, fmt.Sprintf("Failed to calculate expiration options: %v", err), http.StatusInternalServerError)
+				return
 			}
 			expirationOptions = append(expirationOptions, expirationOption{
 				FriendlyName: friendlyName,
@@ -552,7 +568,7 @@ func (s Server) guestUploadGet() http.HandlerFunc {
 			return
 		}
 
-		if !gl.IsActive() {
+		if !gl.IsActive(s.now()) {
 			renderTemplate(w, tInactive, struct {
 				commonProps
 			}{
@@ -600,9 +616,11 @@ func (s Server) guestUploadGet() http.HandlerFunc {
 		expirationOptions := []expirationOption{}
 		for _, lto := range validLifetimeOptions {
 			friendlyName := lto.Lifetime.FriendlyName()
-			expiration := lto.Lifetime.ExpirationFromTime(s.now())
-			if lto.Lifetime.Equal(femtoshare.FileLifetimeInfinite) {
-				expiration = femtoshare.NeverExpire
+			expiration, err := lto.Lifetime.ExpirationFromTime(s.now())
+			if err != nil {
+				log.Printf("failed to calculate expiration option for lifetime %v: %v", lto.Lifetime, err)
+				http.Error(w, fmt.Sprintf("Failed to calculate expiration options: %v", err), http.StatusInternalServerError)
+				return
 			}
 			expirationOptions = append(expirationOptions, expirationOption{
 				FriendlyName: friendlyName,

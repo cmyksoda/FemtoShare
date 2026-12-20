@@ -64,6 +64,10 @@ func (s Store) GetEntriesMetadata() ([]femtoshare.UploadMetadata, error) {
 		if err != nil {
 			return []femtoshare.UploadMetadata{}, err
 		}
+		expiration, err := femtoshare.NewExpirationTime(et)
+		if err != nil {
+			return []femtoshare.UploadMetadata{}, fmt.Errorf("failed to parse expiration time from database: %w", err)
+		}
 
 		fileSize, err := femtoshare.FileSizeFromUint64(fileSizeRaw)
 		if err != nil {
@@ -76,7 +80,7 @@ func (s Store) GetEntriesMetadata() ([]femtoshare.UploadMetadata, error) {
 			Note:        femtoshare.FileNote{Value: note},
 			ContentType: femtoshare.ContentType(contentType),
 			Uploaded:    ut,
-			Expires:     femtoshare.ExpirationTime(et),
+			Expires:     expiration,
 			Size:        fileSize,
 		})
 	}
@@ -149,6 +153,10 @@ func (s Store) GetEntryMetadata(id femtoshare.EntryID) (femtoshare.UploadMetadat
 	if err != nil {
 		return femtoshare.UploadMetadata{}, err
 	}
+	expiration, err := femtoshare.NewExpirationTime(et)
+	if err != nil {
+		return femtoshare.UploadMetadata{}, fmt.Errorf("failed to parse expiration time from database: %w", err)
+	}
 
 	fileSize, err := femtoshare.FileSizeFromUint64(fileSizeRaw)
 	if err != nil {
@@ -166,7 +174,7 @@ func (s Store) GetEntryMetadata(id femtoshare.EntryID) (femtoshare.UploadMetadat
 		Note:               femtoshare.FileNote{Value: note},
 		ContentType:        femtoshare.ContentType(contentType),
 		Uploaded:           ut,
-		Expires:            femtoshare.ExpirationTime(et),
+		Expires:            expiration,
 		Size:               fileSize,
 		DownloadPassphrase: downloadPassphrase,
 	}, nil
@@ -323,8 +331,7 @@ func downloadPassphraseString(passphrase femtoshare.DownloadPassphrase) *string 
 	if passphrase.Empty() {
 		return nil
 	}
-	s := passphrase.String()
-	return &s
+	return new(passphrase.String())
 }
 
 func (s Store) UpdateEntryMetadata(id femtoshare.EntryID, metadata femtoshare.UploadMetadata) error {

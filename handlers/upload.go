@@ -99,17 +99,26 @@ func (s Server) guestEntryPost() http.HandlerFunc {
 			return
 		}
 
-		gl, err := s.store.GetGuestLink(guestLinkID)
-		if _, ok := errors.AsType[store.GuestLinkNotFoundError](err); ok {
-			http.Error(w, "Invalid guest link ID", http.StatusNotFound)
-			return
-		} else if err != nil {
-			log.Printf("error retrieving guest link with ID %v: %v", guestLinkID, err)
-			http.Error(w, "Failed to retrieve guest link", http.StatusInternalServerError)
-			return
+		gl, unlock, err := s.guestUploadOrchestrator.acquire(guestLinkID)
+		if err != nil {
+			if errors.Is(err, errParallelGuestUpload) {
+				// Prevent HTTP/1.1 from draining the rejected body before sending
+				// the error response.
+				w.Header().Set("Connection", "close")
+				http.Error(w, "This guest link does not allow you to perform multiple uploads at once", http.StatusConflict)
+				return
+			} else if _, ok := errors.AsType[store.GuestLinkNotFoundError](err); ok {
+				http.Error(w, "Invalid guest link ID", http.StatusNotFound)
+				return
+			} else {
+				log.Printf("error retrieving guest link with ID %v: %v", guestLinkID, err)
+				http.Error(w, "Failed to retrieve guest link", http.StatusInternalServerError)
+				return
+			}
 		}
+		defer unlock()
 
-		if !gl.IsActive() {
+		if !gl.IsActive(s.now()) {
 			http.Error(w, "Guest link is no longer active", http.StatusUnauthorized)
 			return
 		}
@@ -147,7 +156,9 @@ func (s Server) guestEntryPost() http.HandlerFunc {
 			// and return plaintext.
 			w.Header().Set("Content-Type", "text/plain")
 			if _, err := fmt.Fprintf(w, "%s/-%s\r\n", baseURLFromRequest(r), id.String()); err != nil {
-				log.Fatalf("failed to write HTTP response: %v", err)
+				// Clients can disconnect before reading the response.
+				log.Printf("failed to write HTTP response for entry %s: %v", id.String(), err)
+				return
 			}
 		}
 	}
@@ -271,8 +282,7 @@ func (s Server) insertFileFromRequest(r *http.Request, expiration femtoshare.Exp
 			DownloadPassphrase: downloadPassphrase,
 		})
 	if err != nil {
-		log.Printf("failed to save entry: %v", err)
-		return femtoshare.EntryID{}, dbError{err}
+		return femtoshare.EntryID{}, &dbError{err}
 	}
 
 	return id, nil
@@ -295,7 +305,7 @@ func (s Server) parseGuestExpirationFromRequest(r *http.Request, gl femtoshare.G
 	// or a command-line utility), default to the maximum allowed expiration for
 	// this guest link.
 	if expirationParam == "" {
-		return gl.MaxFileLifetime.ExpirationFromTime(s.now()), nil
+		return gl.MaxFileLifetime.ExpirationFromTime(s.now())
 	}
 
 	requestedExpiration, err := parse.Expiration(expirationParam, s.now())
@@ -304,10 +314,13 @@ func (s Server) parseGuestExpirationFromRequest(r *http.Request, gl femtoshare.G
 	}
 
 	// Validate that the requested expiration doesn't exceed the guest link's maximum.
-	maxPermittedExpiration := gl.MaxFileLifetime.ExpirationFromTime(s.now())
+	maxPermittedExpiration, err := gl.MaxFileLifetime.ExpirationFromTime(s.now())
+	if err != nil {
+		return femtoshare.ExpirationTime{}, fmt.Errorf("failed to calculate guest link expiration limit: %w", err)
+	}
 
 	// If the requested expiration is beyond the guest link's maximum, reject it.
-	if requestedExpiration.Time().After(maxPermittedExpiration.Time()) {
+	if requestedExpiration.After(maxPermittedExpiration) {
 		return femtoshare.ExpirationTime{},
 			fmt.Errorf("requested expiration time of %v is beyond guest link's limit: %v",
 				requestedExpiration,

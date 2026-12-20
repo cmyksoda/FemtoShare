@@ -12,6 +12,7 @@ import (
 	"github.com/cmyksoda/femtoshare/handlers"
 	"github.com/cmyksoda/femtoshare/store"
 	"github.com/cmyksoda/femtoshare/store/test_sqlite"
+	"github.com/cmyksoda/femtoshare/testutil"
 )
 
 var nilSpaceCheckFunc handlers.SpaceCheckFunc
@@ -25,7 +26,7 @@ func TestDeleteExistingFile(t *testing.T) {
 		femtoshare.UploadMetadata{
 			ID:       femtoshare.MustCreateEntryID("hR87apiUCj"),
 			Uploaded: mustParseTime("2023-01-01T00:00:00Z"),
-			Expires:  mustParseExpirationTime("2024-01-01T00:00:00Z"),
+			Expires:  testutil.MustParseExpirationTime(t, "2024-01-01T00:00:00Z"),
 			Size:     mustParseFileSize(len(fileContents)),
 		})
 	s := handlers.New(mockAuthenticator{}, &dataStore, nilSpaceCheckFunc, nilGarbageCollector, nilConversionStateFunc, time.Now)
