@@ -17,6 +17,8 @@ type mockEntry struct {
 	ID          string
 	Filename    femtoshare.Filename
 	ContentType femtoshare.ContentType
+	// Data is the entry's content. Entries that leave it empty get dummy data.
+	Data string
 }
 
 var (
@@ -63,6 +65,26 @@ var (
 		ID:          "MMMMMMMMMM",
 		Filename:    femtoshare.Filename("payload.html"),
 		ContentType: femtoshare.ContentType("video/mp4 text/html"),
+	}
+	dummyMarkdownEntryWithEmoji = mockEntry{
+		ID:          "EEEEEEEEEE",
+		Filename:    femtoshare.Filename("letter.md"),
+		ContentType: femtoshare.ContentType("text/markdown"),
+		Data:        "Hi! \U0001F48C",
+	}
+	dummyLatin1TextEntry = mockEntry{
+		ID:          "LLLLLLLLLL",
+		Filename:    femtoshare.Filename("legacy.txt"),
+		ContentType: femtoshare.ContentType("text/plain"),
+		Data:        "caf\xe9",
+	}
+	// The last two-byte character straddles the end of the 256 KiB that the
+	// server reads to detect UTF-8.
+	dummyLongTextEntryWithSplitAccent = mockEntry{
+		ID:          "BBBBBBBBBB",
+		Filename:    femtoshare.Filename("long.txt"),
+		ContentType: femtoshare.ContentType("text/plain"),
+		Data:        "\u00e9" + strings.Repeat("a", 256*1024-3) + "\u00e9",
 	}
 )
 
@@ -148,6 +170,30 @@ func TestEntryGet(t *testing.T) {
 			expectedCSP:                "sandbox",
 		},
 		{
+			description:                "declares UTF-8 for a text entry with emoji and no charset",
+			requestRoute:               "/-EEEEEEEEEE",
+			expectedStatus:             http.StatusOK,
+			expectedContentDisposition: `filename="letter.md"`,
+			expectedContentType:        "text/markdown; charset=utf-8",
+			expectedCSP:                "sandbox",
+		},
+		{
+			description:                "leaves a text entry in a legacy encoding unlabeled",
+			requestRoute:               "/-LLLLLLLLLL",
+			expectedStatus:             http.StatusOK,
+			expectedContentDisposition: `filename="legacy.txt"`,
+			expectedContentType:        "text/plain",
+			expectedCSP:                "sandbox",
+		},
+		{
+			description:                "declares UTF-8 when the inspected part of a text entry ends partway through a character",
+			requestRoute:               "/-BBBBBBBBBB",
+			expectedStatus:             http.StatusOK,
+			expectedContentDisposition: `filename="long.txt"`,
+			expectedContentType:        "text/plain; charset=utf-8",
+			expectedCSP:                "sandbox",
+		},
+		{
 			description:    "request for non-existent entry returns 404",
 			requestRoute:   "/-ZZZZZZZZZZ",
 			expectedStatus: http.StatusNotFound,
@@ -166,8 +212,14 @@ func TestEntryGet(t *testing.T) {
 				dummyHTMLEntryWithVideoFilename,
 				dummySVGEntry,
 				dummyHTMLEntryWithMalformedMediaType,
+				dummyMarkdownEntryWithEmoji,
+				dummyLatin1TextEntry,
+				dummyLongTextEntryWithSplitAccent,
 			} {
-				data := "dummy data"
+				data := mockEntry.Data
+				if data == "" {
+					data = "dummy data"
+				}
 				entry := femtoshare.UploadEntry{
 					UploadMetadata: femtoshare.UploadMetadata{
 						ID:          femtoshare.MustCreateEntryID(mockEntry.ID),

@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"mime"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gorilla/mux"
 
@@ -21,6 +23,10 @@ import (
 // Even a passphrase of MaxPassphraseLength code points that form encoding
 // percent-escapes entirely into 4-byte sequences fits well within it.
 const maxEntryUnlockRequestBytes = 4096
+
+// maxCharsetSampleBytes is how much of a text entry is read to decide whether
+// it is UTF-8.
+const maxCharsetSampleBytes = 256 * 1024
 
 type entryUnlockRequest struct {
 	EntryID    femtoshare.EntryID
@@ -202,11 +208,69 @@ func (s Server) serveEntryContent(w http.ResponseWriter, r *http.Request, entry 
 		return
 	}
 
+	labeled, err := labelUTF8Text(contentType, entryFile)
+	if err != nil {
+		log.Printf("error reading entry data with id %v: %v", entry.ID, err)
+		http.Error(w, "failed to retrieve entry", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", labeled.String())
+
 	http.ServeContent(w, r, entry.Filename.String(), entry.Uploaded, entryFile)
 
 	if err := recordDownload(s.store, entry.ID, s.now(), r.RemoteAddr, r.Header.Get("User-Agent")); err != nil {
 		log.Printf("failed to record download of file %s: %v", entry.ID.String(), err)
 	}
+}
+
+// labelUTF8Text adds a UTF-8 charset to a text content type that has none,
+// when the data holds UTF-8 characters beyond ASCII. Browsers decode unlabeled
+// text with a legacy encoding, which garbles emoji and accented letters.
+func labelUTF8Text(contentType femtoshare.ContentType, data io.ReadSeeker) (femtoshare.ContentType, error) {
+	mediaType, params, err := mime.ParseMediaType(contentType.String())
+	if err != nil || !strings.HasPrefix(mediaType, "text/") {
+		return contentType, nil
+	}
+	if _, ok := params["charset"]; ok {
+		return contentType, nil
+	}
+
+	sample, err := io.ReadAll(io.LimitReader(data, maxCharsetSampleBytes))
+	if err != nil {
+		return contentType, fmt.Errorf("failed to read text sample: %w", err)
+	}
+	if _, err := data.Seek(0, io.SeekStart); err != nil {
+		return contentType, fmt.Errorf("failed to rewind after text sample: %w", err)
+	}
+
+	if !isNonASCIIUTF8(sample, len(sample) == maxCharsetSampleBytes) {
+		return contentType, nil
+	}
+	params["charset"] = "utf-8"
+	return femtoshare.ContentType(mime.FormatMediaType(mediaType, params)), nil
+}
+
+// isNonASCIIUTF8 reports whether sample is valid UTF-8 with at least one
+// character beyond ASCII. A truncated sample may end partway through a
+// character.
+func isNonASCIIUTF8(sample []byte, truncated bool) bool {
+	if truncated {
+		for i := 0; i < utf8.UTFMax-1 && len(sample) > 0; i++ {
+			if r, size := utf8.DecodeLastRune(sample); r != utf8.RuneError || size > 1 {
+				break
+			}
+			sample = sample[:len(sample)-1]
+		}
+	}
+	if !utf8.Valid(sample) {
+		return false
+	}
+	for _, b := range sample {
+		if b >= utf8.RuneSelf {
+			return true
+		}
+	}
+	return false
 }
 
 func inferContentTypeFromFilename(f femtoshare.Filename) (femtoshare.ContentType, error) {
